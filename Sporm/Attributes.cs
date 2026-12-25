@@ -44,7 +44,7 @@ namespace Sporm
 		public DbNameAttribute(string name)
 		{
 			if (string.IsNullOrEmpty(name) || !Regex.IsMatch(name, Utils.ValidNamePattern))
-				throw new ArgumentException("The name must be an valid alphanumeric variable name.");
+				throw new ArgumentException("The name must be a valid alphanumeric name, optionally with a schema like `schema.name`.");
 			Name = name;
 		}
 

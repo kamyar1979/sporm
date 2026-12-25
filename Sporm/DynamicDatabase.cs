@@ -9,19 +9,15 @@ using System.Reflection;
 /// <summary>
 /// This is a dynamic class representing a pseud database which its stored procedures is callable via method names.
 /// </summary>
-public class DynamicDatabase : DynamicObject
+public class DynamicDatabase : DynamicObject, IDisposable, IAsyncDisposable
 {
-    private readonly DbConnection _connection = null!;
     private readonly Configuration _configuration;
-    private readonly ResultExtractor? _extractor;
+    private readonly CommandExecutor _executor;
 
     public DynamicDatabase(Configuration configuration)
     {
-        if (configuration.ProviderFactory.CreateConnection() is not { } connection) return;
-        _connection = connection;
-        _connection.ConnectionString = configuration.ConnectionString;
         _configuration = configuration;
-        _extractor = new ResultExtractor(_configuration);
+        _executor = new CommandExecutor(configuration);
     }
     
     private void CreateParameters(DbCommand command, CallInfo callInfo, IReadOnlyList<object?>? args)
@@ -79,7 +75,6 @@ public class DynamicDatabase : DynamicObject
         
 
         if (_configuration.ProviderFactory.CreateCommand() is not { } command) return false;
-        command.Connection = _connection;
         command.CommandType = CommandType.StoredProcedure;
         command.CommandText = isAsync ? methodName[..^5] : methodName;
         if (_configuration.Inflector != null)
@@ -93,77 +88,48 @@ public class DynamicDatabase : DynamicObject
                 ? typeof(void)
                 : typeof(object);
 
-        if (returnType != typeof(void))
+        var connection = _executor.Connections.Create();
+        try
         {
-            if (!returnAsResult)
-            {
-                if (isAsync)
-                {
-                    CreateParameters(command, binder.CallInfo, args);
-                    result = returnType == typeof(void)
-                        ? ExecuteNonQueryAsync(command)
-                        : _extractor?.Extract(command, typeof(Task<>).MakeGenericType(returnType));
-                }
-                else
-                {
-                    _connection.Open();
-                    CreateParameters(command, binder.CallInfo, args);
-                    result = _extractor?.Extract(command, returnType);
-                }
-            }
-            else
-            {
-                CreateParameters(command, binder.CallInfo, args);
-                if (_configuration.ProviderFactory.CreateParameter() is not { } returnValue) return false;
-                returnValue.Direction = ParameterDirection.ReturnValue;
-                returnValue.ParameterName = Utils.ReturnValue;
-                returnValue.DbType = returnType.ToClrType(_configuration);
-                command.Parameters.Add(returnValue);
+            command.Connection = connection;
 
-                if (isAsync)
-                {
-                    result = typeof(DynamicDatabase)
-                        .GetMethod(nameof(ExecuteReturnValueAsync), BindingFlags.Static | BindingFlags.NonPublic)!
-                        .MakeGenericMethod(returnType)
-                        .Invoke(null, [command, returnValue]);
-                }
-                else
-                {
-                    command.ExecuteNonQuery();
-                    result = ConvertReturnValue(returnValue.Value, returnType);
-                }
-            }
+            // The names of positional arguments are read from the database, which needs an open connection.
+            var hasPositionalArguments = binder.CallInfo.ArgumentCount > binder.CallInfo.ArgumentNames.Count;
+            if (!isAsync || hasPositionalArguments)
+                connection.Open();
+            if (!isAsync || binder.CallInfo.ArgumentCount > 0)
+                CreateParameters(command, binder.CallInfo, args);
+
+            if (returnType == typeof(void))
+                result = _executor.ExecuteNonQueryAsync(command);
+            else if (returnAsResult)
+                result = _executor.ExecuteReturnValue(command, returnType, isAsync);
+            else
+                result = _executor.Extract(command,
+                    isAsync ? typeof(Task<>).MakeGenericType(returnType) : returnType);
         }
-        else
+        catch
         {
-            result = isAsync ? ExecuteNonQueryAsync(command) : command.ExecuteNonQuery();
+            _executor.Connections.Release(connection);
+            throw;
         }
 
         return true;
     }
 
-    private static async Task ExecuteNonQueryAsync(DbCommand command)
+    /// <summary>
+    /// Closes the connections of the results which are not completely read.
+    /// </summary>
+    public void Dispose()
     {
-        if (command.Connection?.State != ConnectionState.Open)
-            await command.Connection!.OpenAsync();
-
-        await command.ExecuteNonQueryAsync();
+        _executor.Dispose();
+        GC.SuppressFinalize(this);
     }
 
-    private static async Task<T?> ExecuteReturnValueAsync<T>(DbCommand command, DbParameter returnValue)
+    /// <inheritdoc cref="Dispose"/>
+    public async ValueTask DisposeAsync()
     {
-        if (command.Connection?.State != ConnectionState.Open)
-            await command.Connection!.OpenAsync();
-
-        await command.ExecuteNonQueryAsync();
-        return (T?)ConvertReturnValue(returnValue.Value, typeof(T));
-    }
-
-    private static object? ConvertReturnValue(object? value, Type returnType)
-    {
-        if (value is null or DBNull)
-            return returnType.IsValueType ? Activator.CreateInstance(returnType) : null;
-
-        return Convert.ChangeType(value, returnType);
+        await _executor.DisposeAsync();
+        GC.SuppressFinalize(this);
     }
 }

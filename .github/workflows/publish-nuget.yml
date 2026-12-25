@@ -1,4 +1,4 @@
-name: Publish NuGet Package
+name: Release
 
 on:
   push:
@@ -22,7 +22,9 @@ jobs:
       - name: Setup .NET
         uses: actions/setup-dotnet@v4
         with:
-          dotnet-version: "8.0.x"
+          dotnet-version: |
+            8.0.x
+            10.0.x
 
       - name: Resolve package version
         id: version
@@ -30,13 +32,21 @@ jobs:
         run: |
           tag="${GITHUB_REF_NAME}"
           version="${tag#v}"
+          if ! [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$ ]]; then
+            echo "::error::Tag $tag is not a version like v3.0.0"
+            exit 1
+          fi
           echo "version=${version}" >> "$GITHUB_OUTPUT"
 
       - name: Restore
         run: dotnet restore Sporm.sln
 
       - name: Build
-        run: dotnet build Sporm.sln --configuration Release --no-restore
+        run: >
+          dotnet build Sporm.sln
+          --configuration Release
+          --no-restore
+          /p:Version=${{ steps.version.outputs.version }}
 
       - name: Test
         run: dotnet test Sporm.sln --configuration Release --no-build --verbosity normal
@@ -49,6 +59,12 @@ jobs:
           --output ./artifacts
           /p:PackageVersion=${{ steps.version.outputs.version }}
           /p:Version=${{ steps.version.outputs.version }}
+
+      - name: Keep the package for the GitHub release
+        uses: actions/upload-artifact@v4
+        with:
+          name: package
+          path: ./artifacts/*.nupkg
 
       - name: Validate NuGet trusted publishing user
         env:
@@ -72,3 +88,37 @@ jobs:
           --api-key "${{ steps.nuget-login.outputs.NUGET_API_KEY }}"
           --source "https://api.nuget.org/v3/index.json"
           --skip-duplicate
+
+  release:
+    name: Create GitHub release
+    needs: publish
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Download package
+        uses: actions/download-artifact@v4
+        with:
+          name: package
+          path: ./artifacts
+
+      - name: Create release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if gh release view "$GITHUB_REF_NAME" > /dev/null 2>&1; then
+            echo "Release $GITHUB_REF_NAME already exists, skipping"
+            exit 0
+          fi
+          # The checkout can drop the tag message, so fetch the tag again.
+          git fetch --force origin "refs/tags/$GITHUB_REF_NAME:refs/tags/$GITHUB_REF_NAME"
+          # The tag message goes first, followed by the notes GitHub generates.
+          git for-each-ref --format='%(contents:body)' "refs/tags/$GITHUB_REF_NAME" > "$RUNNER_TEMP/notes.md"
+          options=()
+          if [[ "$GITHUB_REF_NAME" == *-* ]]; then options+=(--prerelease); fi
+          gh release create "$GITHUB_REF_NAME" ./artifacts/*.nupkg --verify-tag --title "$GITHUB_REF_NAME" \
+            --notes-file "$RUNNER_TEMP/notes.md" --generate-notes "${options[@]}"

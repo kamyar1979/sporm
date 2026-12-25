@@ -5,7 +5,7 @@ using System.Diagnostics.CodeAnalysis;
 
 namespace Sporm.Test;
 
-public class AsyncImplementationTests
+public partial class AsyncImplementationTests
 {
     [Fact]
     public async Task TaskResult_uses_async_scalar_execution()
@@ -181,8 +181,10 @@ public class AsyncImplementationTests
     private sealed class FakeDbScenario
     {
         public List<FakeDbCommand> Commands { get; } = [];
+        public List<FakeDbConnection> Connections { get; } = [];
         public List<Dictionary<string, object?>> Rows { get; init; } = [];
         public object? ReturnValue { get; init; }
+        public Exception? Error { get; init; }
         public int OpenCount { get; set; }
         public int OpenAsyncCount { get; set; }
         public int ExecuteScalarCount { get; set; }
@@ -195,7 +197,13 @@ public class AsyncImplementationTests
 
     private sealed class FakeDbProviderFactory(FakeDbScenario scenario) : DbProviderFactory
     {
-        public override DbConnection CreateConnection() => new FakeDbConnection(scenario);
+        public override DbConnection CreateConnection()
+        {
+            var connection = new FakeDbConnection(scenario);
+            scenario.Connections.Add(connection);
+            return connection;
+        }
+
         public override DbCommand CreateCommand() => new FakeDbCommand(scenario);
         public override DbParameter CreateParameter() => new FakeDbParameter();
     }
@@ -225,6 +233,13 @@ public class AsyncImplementationTests
         }
 
         public override void Close() => _state = ConnectionState.Closed;
+
+        protected override void Dispose(bool disposing)
+        {
+            Close();
+            base.Dispose(disposing);
+        }
+
         public override void ChangeDatabase(string databaseName) { }
         protected override DbTransaction BeginDbTransaction(IsolationLevel isolationLevel) => throw new NotSupportedException();
         protected override DbCommand CreateDbCommand() => new FakeDbCommand(scenario) { Connection = this };
@@ -296,7 +311,8 @@ public class AsyncImplementationTests
 
         private object? ExecuteScalarCore()
         {
-            if (CommandText != "add") return null;
+            if (_scenario.Error != null) throw _scenario.Error;
+            if (CommandText.Split('.').Last() != "add") return null;
 
             return _parameters
                 .Cast<FakeDbParameter>()
@@ -310,6 +326,8 @@ public class AsyncImplementationTests
             {
                 if (parameter.Direction == ParameterDirection.ReturnValue)
                     parameter.Value = _scenario.ReturnValue;
+                if (parameter.Direction == ParameterDirection.Output)
+                    parameter.Value = "output";
             }
         }
 

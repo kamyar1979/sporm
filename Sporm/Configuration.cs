@@ -1,7 +1,6 @@
 using System.Data;
 using System.Data.Common;
 using System.Reflection;
-using Castle.DynamicProxy;
 
 namespace Sporm;
 
@@ -34,8 +33,7 @@ public class ConfigurationBuilder
 
     public T CreateInstance<T>() where T : class
     {
-        var proxyGen = new ProxyGenerator();
-        return proxyGen.CreateInterfaceProxyWithoutTarget<T>(new StoredProcedureInterceptor(_configuration));
+        return StoredProcedureProxy.Create<T>(_configuration);
     }
 
     public dynamic CreateInstance()

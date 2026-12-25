@@ -36,7 +36,7 @@ dotnet add package Sporm
 dotnet add package Npgsql
 ```
 
-Sporm targets `.NET 8`.
+Sporm targets `.NET 8` and `.NET 10`, and has no dependencies.
 
 Sporm does not choose your database driver for you. Use any provider that exposes
 a `DbProviderFactory`, such as `NpgsqlFactory` for PostgreSQL.
@@ -90,8 +90,9 @@ var result = db.Add(6, 7);
 Console.WriteLine(result); // 13
 ```
 
-`IDisposable` matters for static interfaces. Use `using` so Sporm can dispose the
-underlying connection when the invocation is complete.
+Every call uses its own connection and closes it when the result is read, so you
+can call one instance many times, or concurrently. `IDisposable` still matters:
+`using` closes the connections of row sequences which you did not read.
 
 ## Reading Tables From The Cauldron
 
@@ -151,7 +152,8 @@ Console.WriteLine(users[0].Name);
 ```
 
 `DbName` overrides the database name for a method, parameter, or property. In
-the example above, it maps `Username` to the database column `username`.
+the example above, it maps `Username` to the database column `username`. It can
+include a schema too, like `[DbName("accounting.get_users")]`.
 
 ## Async Incantations
 
@@ -293,7 +295,9 @@ Sporm can extract:
 
 - primitive values, such as `int`, `string`, and `DateTime`
 - `Task<T>` primitive results
-- `IEnumerable<T>` result sets
+- one model, such as `User?` or `Task<User?>`, from the first row; it is `null`
+  when there are no rows
+- `IEnumerable<T>` result sets, of models or of primitive values
 - `Task<IAsyncEnumerable<T>>` async result sets
 - `Dictionary<string, object?>`
 - dynamic row objects
@@ -316,6 +320,16 @@ Reach for handwritten ADO.NET or a conventional ORM when:
 - queries are complex and easier to review as SQL
 - you need rich change tracking
 - you need provider-specific features outside the stored-procedure model
+
+Models need a parameterless constructor, or must be structs.
+
+## Upgrading To 3.0
+
+- Sporm uses the .NET built-in `DispatchProxy` instead of Castle. The public
+  `StoredProcedureInterceptor` class is replaced by `StoredProcedureProxy`. If you
+  only use `ConfigurationBuilder`, nothing changes.
+- Each connection is closed when its call ends, not when the instance is
+  disposed. Do not depend on session state, like temporary tables, between calls.
 
 ## Development
 
@@ -340,3 +354,6 @@ SPORM_POSTGRES_CONNECTION="Host=localhost;Username=postgres;Password=secret;Data
 
 The async behavior is covered by provider-level unit tests that do not require a
 real database server.
+
+To release a version, push a tag like `3.0.0`. GitHub Actions tests it, publishes
+it to NuGet.org, and creates a GitHub release with the message of the tag.

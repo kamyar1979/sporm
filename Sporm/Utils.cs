@@ -15,7 +15,7 @@ internal static class Utils
     internal const string DynamicModuleName = "AnonymousTypes";
     internal const string GetPropertyPrefix = "get_";
     internal const string SetPropertyPrefix = "set_";
-    internal const string ValidNamePattern = @"^[^\d]\w*$";
+    internal const string ValidNamePattern = @"^[^\d.]\w*(\.[^\d.]\w*)*$";
     internal const string AsyncMethodPostfix = "Async";
     internal const string DeriveParameters = "DeriveParameters";
 
@@ -55,6 +55,52 @@ internal static class Utils
         await reader.CloseAsync();
     }
 
+    internal static string[] GetFieldNames(DbDataReader reader) =>
+        Enumerable.Range(0, reader.FieldCount).Select(reader.GetName).ToArray();
+
+    /// <summary>
+    /// Creates a model from the current row.
+    /// </summary>
+    internal static object MapRow(DbDataReader reader, string[] fields, Type type, Configuration configuration)
+    {
+        var instance = Activator.CreateInstance(type)!;
+        foreach (var prop in type.GetProperties())
+        {
+            if (!DbNameAttribute.TryGetName(prop, out var dbFieldName))
+            {
+                if (configuration.Inflector != null && dbFieldName != null)
+                    dbFieldName = configuration.Inflector(dbFieldName);
+            }
+
+            if (dbFieldName != null && Array.IndexOf(fields, dbFieldName) != -1)
+            {
+                prop.SetValue(instance, reader[dbFieldName] is DBNull ? null : reader[dbFieldName]);
+            }
+        }
+
+        return instance;
+    }
+
+    internal static IEnumerable<T?> GetIteratorSimple<T>(DbDataReader reader)
+    {
+        while (reader.Read())
+        {
+            yield return reader[0] is DBNull ? default : (T)reader[0];
+        }
+
+        reader.Close();
+    }
+
+    internal static async IAsyncEnumerable<T?> GetIteratorSimpleAsync<T>(DbDataReader reader)
+    {
+        while (await reader.ReadAsync())
+        {
+            yield return reader[0] is DBNull ? default : (T)reader[0];
+        }
+
+        await reader.CloseAsync();
+    }
+
     internal static IEnumerable<T> GetIterator<T>(DbDataReader reader,
         Configuration configuration) where T : new()
     {
@@ -66,22 +112,7 @@ internal static class Utils
 
         while (reader.Read())
         {
-            object instance = new T();
-            foreach (var prop in typeof(T).GetProperties())
-            {
-                if (!DbNameAttribute.TryGetName(prop, out var dbFieldName))
-                {
-                    if (configuration.Inflector != null && dbFieldName != null)
-                        dbFieldName = configuration.Inflector(dbFieldName);
-                }
-
-                if (dbFieldName != null && Array.IndexOf(fields, dbFieldName) != -1)
-                {
-                    prop.SetValue(instance, reader[dbFieldName] is DBNull ? null : reader[dbFieldName]);
-                }
-            }
-
-            yield return (T)instance;
+            yield return (T)MapRow(reader, fields, typeof(T), configuration);
         }
 
         reader.Close();
@@ -98,22 +129,7 @@ internal static class Utils
 
         while (await reader.ReadAsync())
         {
-            object instance = new T();
-            foreach (var prop in typeof(T).GetProperties())
-            {
-                if (!DbNameAttribute.TryGetName(prop, out var dbFieldName))
-                {
-                    if (configuration.Inflector != null && dbFieldName != null)
-                        dbFieldName = configuration.Inflector(dbFieldName);
-                }
-
-                if (dbFieldName != null && Array.IndexOf(fields, dbFieldName) != -1)
-                {
-                    prop.SetValue(instance, reader[dbFieldName] is DBNull ? null : reader[dbFieldName]);
-                }
-            }
-
-            yield return (T)instance;
+            yield return (T)MapRow(reader, fields, typeof(T), configuration);
         }
 
         await reader.CloseAsync();
