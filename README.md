@@ -221,6 +221,34 @@ generic result type:
 int newId = await db.CreateUserAsync_<int>(username: "kamyar1979");
 ```
 
+## Binding Calls In A Transaction
+
+By default, the database saves the changes of each call when it ends. To save the
+changes of several calls together, or none of them, begin a transaction and create
+the instance from it:
+
+```csharp
+await using var transaction = await dbConfig.BeginTransactionAsync();
+var db = transaction.CreateInstance<IMyDb>();
+
+await db.SaveUserAsync("kamyar1979");
+await db.SaveUserAsync("merlin");
+
+await transaction.CommitAsync();
+```
+
+If the transaction is disposed without a commit, for example because of an
+exception, its changes are rolled back. You can also call `RollbackAsync`.
+
+- `BeginTransaction`, `Commit` and `Rollback` are the synchronous versions.
+- Pass an `IsolationLevel` to change the isolation of the transaction.
+- `transaction.CreateInstance()` creates a dynamic database. You can create many
+  instances from one transaction, and disposing them does not end it.
+- All calls of a transaction share one connection. Do not run them concurrently,
+  and read all rows of a call before the next one.
+- Calls fail after the transaction is ended. Other instances of `dbConfig` are not
+  affected by it.
+
 ## Naming Runes
 
 By default, Sporm uses your C# method, parameter, and property names. You can
@@ -329,7 +357,8 @@ Models need a parameterless constructor, or must be structs.
   `StoredProcedureInterceptor` class is replaced by `StoredProcedureProxy`. If you
   only use `ConfigurationBuilder`, nothing changes.
 - Each connection is closed when its call ends, not when the instance is
-  disposed. Do not depend on session state, like temporary tables, between calls.
+  disposed. Do not depend on session state, like temporary tables, between calls,
+  unless they are in one transaction.
 
 ## Development
 
@@ -345,7 +374,8 @@ Run the test suite:
 dotnet test
 ```
 
-The PostgreSQL integration test is optional. To run it, provide a connection
+The PostgreSQL integration tests are optional. To run them, create the `users` table
+and the `get_users` function above, and provide a connection
 string through `SPORM_POSTGRES_CONNECTION`:
 
 ```bash

@@ -14,10 +14,14 @@ public class DynamicDatabase : DynamicObject, IDisposable, IAsyncDisposable
     private readonly Configuration _configuration;
     private readonly CommandExecutor _executor;
 
-    public DynamicDatabase(Configuration configuration)
+    public DynamicDatabase(Configuration configuration) : this(configuration, null)
+    {
+    }
+
+    internal DynamicDatabase(Configuration configuration, SpormTransaction? transaction)
     {
         _configuration = configuration;
-        _executor = new CommandExecutor(configuration);
+        _executor = new CommandExecutor(configuration, transaction);
     }
     
     private void CreateParameters(DbCommand command, CallInfo callInfo, IReadOnlyList<object?>? args)
@@ -88,15 +92,14 @@ public class DynamicDatabase : DynamicObject, IDisposable, IAsyncDisposable
                 ? typeof(void)
                 : typeof(object);
 
-        var connection = _executor.Connections.Create();
+        _executor.Connections.Attach(command);
+        var connection = command.Connection;
         try
         {
-            command.Connection = connection;
-
             // The names of positional arguments are read from the database, which needs an open connection.
             var hasPositionalArguments = binder.CallInfo.ArgumentCount > binder.CallInfo.ArgumentNames.Count;
             if (!isAsync || hasPositionalArguments)
-                connection.Open();
+                CommandExecutor.Open(command);
             if (!isAsync || binder.CallInfo.ArgumentCount > 0)
                 CreateParameters(command, binder.CallInfo, args);
 

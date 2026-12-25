@@ -41,6 +41,22 @@ public class ConfigurationBuilder
         return new DynamicDatabase(_configuration);
     }
 
+    /// <summary>
+    /// Begins a transaction. Create instances from the result to make their calls a part of it.
+    /// </summary>
+    public SpormTransaction BeginTransaction(IsolationLevel isolationLevel = IsolationLevel.Unspecified)
+    {
+        return SpormTransaction.Begin(_configuration, isolationLevel);
+    }
+
+    /// <inheritdoc cref="BeginTransaction"/>
+    public Task<SpormTransaction> BeginTransactionAsync(
+        IsolationLevel isolationLevel = IsolationLevel.Unspecified,
+        CancellationToken cancellationToken = default)
+    {
+        return SpormTransaction.BeginAsync(_configuration, isolationLevel, cancellationToken);
+    }
+
     public ConfigurationBuilder Inflector(Func<string, string> inflector)
     {
         _configuration.Inflector = inflector;

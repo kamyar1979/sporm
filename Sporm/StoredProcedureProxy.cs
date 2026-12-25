@@ -15,12 +15,13 @@ public class StoredProcedureProxy : DispatchProxy
     private Configuration _configuration;
     private CommandExecutor _executor = null!;
 
-    internal static T Create<T>(Configuration configuration) where T : class
+    internal static T Create<T>(Configuration configuration, SpormTransaction? transaction = null)
+        where T : class
     {
         var instance = Create<T, StoredProcedureProxy>();
         var proxy = (StoredProcedureProxy)(object)instance;
         proxy._configuration = configuration;
-        proxy._executor = new CommandExecutor(configuration);
+        proxy._executor = new CommandExecutor(configuration, transaction);
         return instance;
     }
 
@@ -98,15 +99,16 @@ public class StoredProcedureProxy : DispatchProxy
         var returnType = method.ReturnType;
         var isAsync = returnType.IsTaskResult() || returnType.IsAsyncVoid();
 
-        var connection = _executor.Connections.Create();
+        if (_configuration.ProviderFactory.CreateCommand() is not { } command)
+            throw new InvalidOperationException("The provider factory did not create a command.");
+
+        _executor.Connections.Attach(command);
+        var connection = command.Connection;
         try
         {
             if (!isAsync)
-                connection.Open();
-            if (_configuration.ProviderFactory.CreateCommand() is not { } command)
-                throw new InvalidOperationException("The provider factory did not create a command.");
+                CommandExecutor.Open(command);
 
-            command.Connection = connection;
             command.CommandType = CommandType.StoredProcedure;
             if (!DbNameAttribute.TryGetName(method, out var dbName))
             {

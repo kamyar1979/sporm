@@ -5,22 +5,39 @@ namespace Sporm;
 
 /// <summary>
 /// Creates one connection for each call, and closes the ones which are still in use when the database is disposed.
+/// The calls of a transaction use its connection instead, which is not closed here.
 /// </summary>
-internal sealed class ConnectionTracker(Configuration configuration) : IDisposable, IAsyncDisposable
+internal sealed class ConnectionTracker(Configuration configuration, SpormTransaction? transaction = null)
+    : IDisposable, IAsyncDisposable
 {
     private readonly ConcurrentDictionary<DbConnection, bool> _connections = new(ReferenceEqualityComparer.Instance);
 
-    public DbConnection Create()
+    /// <summary>
+    /// Sets the connection of the command.
+    /// </summary>
+    public void Attach(DbCommand command)
+    {
+        if (transaction != null)
+        {
+            transaction.Attach(command);
+            return;
+        }
+
+        var connection = CreateConnection(configuration);
+        _connections[connection] = true;
+        command.Connection = connection;
+    }
+
+    public static DbConnection CreateConnection(Configuration configuration)
     {
         var connection = configuration.ProviderFactory.CreateConnection()
                          ?? throw new InvalidOperationException("The provider factory did not create a connection.");
         connection.ConnectionString = configuration.ConnectionString;
-        _connections[connection] = true;
         return connection;
     }
 
     /// <summary>
-    /// Disposes the connection, unless it is already released.
+    /// Disposes the connection, unless it is already released, or belongs to a transaction.
     /// </summary>
     public void Release(DbConnection? connection)
     {

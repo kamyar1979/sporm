@@ -185,6 +185,8 @@ public partial class AsyncImplementationTests
         public List<Dictionary<string, object?>> Rows { get; init; } = [];
         public object? ReturnValue { get; init; }
         public Exception? Error { get; init; }
+        public Exception? CommitError { get; init; }
+        public List<FakeDbTransaction> Transactions { get; } = [];
         public int OpenCount { get; set; }
         public int OpenAsyncCount { get; set; }
         public int ExecuteScalarCount { get; set; }
@@ -241,8 +243,37 @@ public partial class AsyncImplementationTests
         }
 
         public override void ChangeDatabase(string databaseName) { }
-        protected override DbTransaction BeginDbTransaction(IsolationLevel isolationLevel) => throw new NotSupportedException();
+        protected override DbTransaction BeginDbTransaction(IsolationLevel isolationLevel)
+        {
+            if (scenario.Error != null) throw scenario.Error;
+            var transaction = new FakeDbTransaction(scenario, this, isolationLevel);
+            scenario.Transactions.Add(transaction);
+            return transaction;
+        }
+
         protected override DbCommand CreateDbCommand() => new FakeDbCommand(scenario) { Connection = this };
+    }
+
+    private sealed class FakeDbTransaction(
+        FakeDbScenario scenario, DbConnection connection, IsolationLevel isolationLevel) : DbTransaction
+    {
+        public string Result { get; private set; } = "active";
+        public override IsolationLevel IsolationLevel => isolationLevel;
+        protected override DbConnection DbConnection => connection;
+
+        public override void Commit()
+        {
+            if (scenario.CommitError != null) throw scenario.CommitError;
+            Result = "committed";
+        }
+
+        public override void Rollback() => Result = "rolled back";
+
+        protected override void Dispose(bool disposing)
+        {
+            if (Result == "active") Rollback();
+            base.Dispose(disposing);
+        }
     }
 
     private sealed class FakeDbCommand : DbCommand

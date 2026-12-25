@@ -12,14 +12,23 @@ internal sealed class CommandExecutor : IDisposable, IAsyncDisposable
     private readonly Configuration _configuration;
     private readonly ResultExtractor _extractor;
 
-    public CommandExecutor(Configuration configuration)
+    public CommandExecutor(Configuration configuration, SpormTransaction? transaction = null)
     {
         _configuration = configuration;
-        Connections = new ConnectionTracker(configuration);
+        Connections = new ConnectionTracker(configuration, transaction);
         _extractor = new ResultExtractor(configuration, Connections);
     }
 
     public ConnectionTracker Connections { get; }
+
+    /// <summary>
+    /// Opens the connection of the command. It is already open in a transaction.
+    /// </summary>
+    public static void Open(DbCommand command)
+    {
+        if (command.Connection!.State != ConnectionState.Open)
+            command.Connection.Open();
+    }
 
     public object? Extract(DbCommand command, Type returnType) => _extractor.Extract(command, returnType);
 
